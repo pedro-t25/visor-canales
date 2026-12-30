@@ -466,30 +466,54 @@ const playerStatus = document.getElementById("playerStatus");
 const playerClose = document.getElementById("playerClose");
 let hls = null;
 
+/*
+  Muchos streams gratuitos (como los de iptvcat.net) no permiten que una página
+  de otro sitio les pida el video directo: el navegador lo bloquea por política
+  CORS. Esto NO pasa en una app nativa (Android con ExoPlayer), solo en el
+  navegador. Como arreglo temporal para probar acá, si el pedido directo falla,
+  se reintenta pasando por un "intermediario" (proxy) público.
+  Esto es solo para pruebas: un proxy público puede fallar, tardar más o
+  dejar de funcionar en cualquier momento. No es para dejarlo así en la app final.
+*/
+const CORS_PROXY_PREFIX = "https://corsproxy.io/?url=";
+function withCorsProxy(url){
+  return CORS_PROXY_PREFIX + encodeURIComponent(url);
+}
+
 function openPlayer(channel){
   selectedId = channel.id;
   render();
   playerTitle.textContent = channel.nombre;
-  playerStatus.textContent = "Cargando señal…";
   overlay.hidden = false;
+  startStream(channel.url, false);
+}
 
+function startStream(url, viaProxy){
+  playerStatus.textContent = viaProxy ? "Probando por otra ruta…" : "Cargando señal…";
   destroyHls();
+
+  const sourceUrl = viaProxy ? withCorsProxy(url) : url;
 
   if(window.Hls && Hls.isSupported()){
     hls = new Hls();
-    hls.loadSource(channel.url);
+    hls.loadSource(sourceUrl);
     hls.attachMedia(videoEl);
     hls.on(Hls.Events.MANIFEST_PARSED, () => {
-      playerStatus.textContent = "En vivo";
+      playerStatus.textContent = viaProxy ? "En vivo (por ruta alternativa)" : "En vivo";
       videoEl.play().catch(() => {});
     });
     hls.on(Hls.Events.ERROR, (_evt, data) => {
       if(data.fatal){
-        playerStatus.textContent = "No se pudo cargar esta señal ahora mismo.";
+        if(!viaProxy){
+          // primer intento falló (típicamente CORS): reintentar con el proxy
+          startStream(url, true);
+        } else {
+          playerStatus.textContent = "No se pudo cargar esta señal ahora mismo.";
+        }
       }
     });
   } else if(videoEl.canPlayType("application/vnd.apple.mpegurl")){
-    videoEl.src = channel.url;
+    videoEl.src = sourceUrl;
     videoEl.addEventListener("loadedmetadata", () => { playerStatus.textContent = "En vivo"; }, { once:true });
   } else {
     playerStatus.textContent = "Este navegador no puede reproducir esta señal.";
